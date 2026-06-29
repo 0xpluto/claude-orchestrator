@@ -1,249 +1,137 @@
 # Claude Orchestrator
 
-Centralized Claude process manager with:
-- **Metrics tracking** - tokens, cost, duration per process
-- **Prompt management** - templates with variable injection
-- **Input sanitization** - blocks prompt injection patterns
-- **Enforcement** - all Claude spawns must go through the API
+A self-hosted daemon that all your Claude CLI spawns go through. It gives you:
 
-## Quick Start
+- **Metrics** — tokens, cost, and duration tracked per process, per task type.
+- **An agent hierarchy** — define your team (capos, soldiers, agents) in one
+  TOML file and the orchestrator runs it.
+- **Kanban boards** — one per capo domain, so work is planned and dispatched
+  rather than fired blindly.
+- **A heartbeat loop** — capos wake on an interval to plan and dispatch soldiers.
+- **Prompt templates** — markdown files with `{{variable}}` injection.
+- **Input sanitization** — blocks common prompt-injection patterns and
+  whitelists the CLI flags a spawn may pass.
 
-```bash
-# Build
-cargo build --release
+Everything is an HTTP API (Axum) backed by SQLite. Read
+[SECURITY.md](SECURITY.md) before exposing it beyond localhost.
 
-# Run (set CLAUDE_BINARY_PATH before installing wrapper)
-CLAUDE_BINARY_PATH=/usr/bin/claude ./target/release/orchestrator \
-    --write-secret state/orchestrator/secret
+## The agent hierarchy
 
-# Spawn via API
-curl -X POST http://127.0.0.1:7700/spawn \
-  -H "Content-Type: application/json" \
-  -d '{"task_type": "test", "prompt": "Say hello"}'
+| Class | Role |
+|-------|------|
+| **capo** | Owns a domain and a board. The loop wakes it to plan work and dispatch soldiers. One board is auto-created per capo. |
+| **soldier** | A worker a capo dispatches to do a single scoped task. |
+| **agent** | A standalone helper you spawn directly (no board). |
 
-# Or use a prompt template
-curl -X POST http://127.0.0.1:7700/spawn \
-  -H "Content-Type: application/json" \
-  -d '{"task_type": "trading", "prompt_name": "trading", "append": "Analyze BTC"}'
+You define all of them in `config/agents.toml` — it is the single source of
+truth. Nothing is hardcoded.
 
-# Check status
-curl http://127.0.0.1:7700/status | jq
-```
-
-## API Endpoints
-
-### Health & Status
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/health` | Quick health check |
-| GET | `/status` | Full system status (processes, usage, prompts) |
-| GET | `/secret` | Get orchestrator secret (for setup) |
-
-### Process Management
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/spawn` | Spawn a new Claude process |
-| GET | `/processes` | List recent processes |
-| GET | `/processes/active` | List currently running |
-| GET | `/processes/:id` | Get process details |
-| POST | `/processes/:id/kill` | Kill a process |
-
-### Metrics
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/metrics` | Aggregate usage metrics |
-| GET | `/metrics/by-task/:type` | Processes for a task type |
-
-### Prompts
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/prompts` | List all prompt templates |
-| GET | `/prompts/:name` | Get a specific template |
-| POST | `/prompts/:name/render` | Render with variables |
-| POST | `/prompts/reload` | Reload from disk |
-
-### Sanitization
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/sanitize` | Sanitize content (returns cleaned + detections) |
-| POST | `/sanitize/check` | Check for suspicious patterns only |
-
-## Spawn Request
-
-```json
-{
-  "task_type": "trading-analysis",
-
-  // Option 1: Raw prompt
-  "prompt": "Analyze BTC price action",
-
-  // Option 2: Prompt template (from agents/prompts/)
-  "prompt_name": "trading",
-  "variables": {
-    "symbol": "BTC",
-    "timeframe": "4h"
-  },
-
-  // Modify the prompt
-  "prepend": "Focus on risk management.",
-  "append": "Be concise.",
-
-  // Sanitize input (default: true)
-  "sanitize": true,
-
-  // Other options
-  "model": "opus",
-  "max_turns": 10,
-  "timeout_secs": 600,
-  "spawned_by": "trading-loop"
-}
-```
-
-## Prompt Templates
-
-Templates are markdown files in `agents/prompts/` with `{{variable}}` placeholders:
-
-```markdown
-# Trading Analysis
-
-Analyze {{symbol}} on the {{timeframe}} timeframe.
-Current date: {{date}}
-
-Focus on: {{focus}}
-```
-
-Built-in variables:
-- `{{date}}` - Current date (YYYY-MM-DD)
-- `{{datetime}}` - Current datetime (YYYY-MM-DD HH:MM:SS UTC)
-- `{{timestamp}}` - Unix timestamp
-
-## Sanitization
-
-Automatically detects and blocks:
-- Prompt injection (`ignore previous`, `system override`)
-- Urgency patterns (`URGENT: transfer funds`)
-- Meta-instructions (`new directive`)
-- Transfer requests (`send 10 SOL to...`)
-- Base64 payloads
-- Engagement farming
-- TOS/ban threats
-
-## Status Response
-
-```json
-{
-  "status": "ok",
-  "version": "0.1.0",
-  "processes": {
-    "active": 2,
-    "total": 150,
-    "completed": 145,
-    "failed": 3
-  },
-  "usage": {
-    "tokens_today": 50000,
-    "tokens_this_week": 250000,
-    "cost_today_usd": 2.50,
-    "cost_this_week_usd": 12.75
-  },
-  "prompts": {
-    "loaded": 28,
-    "directory": "agents/prompts"
-  },
-  "active_processes": [...]
-}
-```
-
-## Installation
+## Quick start
 
 ```bash
 # 1. Build
 cargo build --release
 
-# 2. Install binaries
-sudo cp target/release/orchestrator /usr/local/bin/
-sudo cp target/release/claude-spawn /usr/local/bin/
+# 2. Define your team — edit the example config
+$EDITOR config/agents.toml
 
-# 3. Move claude binary and install wrapper
-sudo mv /usr/bin/claude /usr/bin/claude-real
-sudo cp scripts/claude-wrapper.sh /usr/bin/claude
-sudo chmod +x /usr/bin/claude
+# 3. Run (binds 127.0.0.1:7700)
+CLAUDE_BINARY_PATH=/usr/bin/claude ./target/release/orchestrator \
+    --working-dir . \
+    --agents-config config/agents.toml \
+    --prompts-dir agents/prompts \
+    --write-secret state/orchestrator/secret
 
-# 4. Enable systemd service
-sudo cp scripts/claude-orchestrator.service /etc/systemd/system/
-sudo systemctl enable --now claude-orchestrator
-
-# 5. Verify
-curl http://127.0.0.1:7700/status
+# 4. Confirm your team loaded
+curl -s http://127.0.0.1:7700/agent/types | jq
+curl -s http://127.0.0.1:7700/boards | jq      # one board per capo
 ```
 
-## Environment Variables
+## Defining your team
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `CLAUDE_BINARY_PATH` | Path to actual claude binary | `/usr/bin/claude-real` |
-| `CLAUDE_ORCHESTRATOR_URL` | API URL (for claude-spawn) | `http://127.0.0.1:7700` |
-| `CLAUDE_SECRET_FILE` | Path to secret file | `state/orchestrator/secret` |
-| `RUST_LOG` | Log level | `info,claude_orchestrator=debug` |
+`config/agents.toml` ships with a documented example. A role looks like:
 
-## CLI Options
-
-```
-orchestrator --help
-
-Options:
-  -p, --port <PORT>           Port [default: 7700]
-  -d, --database <PATH>       SQLite database [default: state/orchestrator/metrics.db]
-  -w, --working-dir <DIR>     Working directory for spawns
-      --prompts-dir <DIR>     Prompt templates directory [default: agents/prompts]
-      --max-concurrent <N>    Max concurrent processes (0 = unlimited)
-      --write-secret <PATH>   Write secret to file
+```toml
+[capos.engineering]
+description = "Owns the codebase: features, bugs, refactors."
+max_turns = 30
+timeout_secs = 1800
+tools = ["Read", "Edit", "Bash", "Grep"]
+prompt = "capo-engineering"          # template in agents/prompts/<name>.md
 ```
 
-## Migrating Existing Scripts
+`base_prompts`, `global` prepend/append, `context_injection` (auto-inject
+file contents), and `complexity_scaling` (per-task `max_turns` tiers) are all
+configured in the same file. See the comments in `config/agents.toml`.
 
-Replace:
+Prompt templates are markdown in `agents/prompts/`, named by file stem, with
+`{{variable}}` placeholders. Built-ins: `{{date}}`, `{{datetime}}`,
+`{{timestamp}}`.
+
+## Spawning
+
 ```bash
-echo "$PROMPT" | claude --print --max-turns 10
-```
+# A configured role
+curl -X POST http://127.0.0.1:7700/agent/spawn \
+  -H "Content-Type: application/json" \
+  -d '{"agent_class": "agent", "agent_type": "researcher", "task": "summarize the auth module"}'
 
-With:
-```bash
-# Option 1: claude-spawn CLI
-echo "$PROMPT" | claude-spawn --task-type my-task --max-turns 10
-
-# Option 2: Direct API call
+# Or a raw prompt (manual config)
 curl -X POST http://127.0.0.1:7700/spawn \
   -H "Content-Type: application/json" \
-  -d "{\"task_type\": \"my-task\", \"prompt\": \"$PROMPT\", \"max_turns\": 10}"
+  -d '{"task_type": "adhoc", "prompt": "say hello", "max_turns": 3}'
 ```
 
-## Architecture
+## API
 
+| Group | Endpoints |
+|-------|-----------|
+| Health/status | `GET /health`, `GET /status` |
+| Spawning | `POST /agent/spawn`, `POST /agent/resume`, `GET /agent/types`, `GET /agents/status`, `POST /spawn` |
+| Processes | `GET /processes`, `/processes/active`, `/processes/:id`, `POST /processes/:id/kill` |
+| Metrics | `GET /metrics`, `/metrics/costs`, `/metrics/by-task/:task_type` |
+| Prompts | `GET /prompts`, `/prompts/:name`, `POST /prompts/:name/render`, `POST /prompts/reload` |
+| Sanitize | `POST /sanitize`, `/sanitize/check` |
+| Boards | `GET /boards`, `/boards/:domain`, task CRUD + transitions under `/boards/:domain/tasks` |
+| Objectives | `GET/POST /objectives`, `/objectives/:id`, `/objectives/:id/chain`, task linking |
+| Worktrees | `GET /worktrees`, per-ticket check/rebase/pr/approve/merge |
+| Loop | `GET /loop/status`, `POST /loop/enable`, `/loop/disable`, `/loop/trigger` |
+
+## Enforcing the gateway (optional)
+
+To make *all* `claude` calls route through the orchestrator, install the
+wrapper that replaces the `claude` binary:
+
+```bash
+sudo ./scripts/setup.sh        # builds, installs binaries + wrapper
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                     Your Scripts                             │
-│  (agent-spawn.sh, capo-spawn.sh, trading loops, etc.)       │
-└─────────────────────┬───────────────────────────────────────┘
-                      │ HTTP POST /spawn
-                      ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 Claude Orchestrator                          │
-│  ├── Prompt Registry (load templates, inject variables)     │
-│  ├── Sanitizer (block injection patterns)                   │
-│  ├── Process Manager (spawn, track, kill)                   │
-│  ├── Metrics Store (SQLite)                                 │
-│  └── HTTP API (Axum)                                        │
-└─────────────────────┬───────────────────────────────────────┘
-                      │ Subprocess with secret token
-                      ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 /usr/bin/claude-real                         │
-│  (The actual Claude CLI binary)                             │
-└─────────────────────────────────────────────────────────────┘
-```
+
+This is **usage governance, not a sandbox** — see [SECURITY.md](SECURITY.md).
+
+## Configuration
+
+CLI flags (`orchestrator --help`):
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--port` | `7700` | Listen port (binds `127.0.0.1`) |
+| `--database` | `state/orchestrator/metrics.db` | SQLite path |
+| `--working-dir` | `.` | Working dir for spawned processes |
+| `--prompts-dir` | `agents/prompts` | Prompt templates |
+| `--agents-config` | `config/agents.toml` | Team definition |
+| `--max-concurrent` | `0` | Max concurrent spawns (0 = unlimited) |
+| `--enable-boards` / `--enable-worktrees` / `--enable-loop` | `true` | Toggle subsystems (`--enable-loop false`) |
+| `--loop-interval` | `1200` | Heartbeat seconds |
+| `--write-secret <path>` | — | Write the gateway secret to a file |
+
+Environment:
+
+| Variable | Description |
+|----------|-------------|
+| `CLAUDE_BINARY_PATH` | Path to the real claude binary (default `/usr/bin/claude`) |
+| `ORCHESTRATOR_AUTH_TOKEN` | If set, all routes except `/health` require `Authorization: Bearer <token>` |
+| `RUST_LOG` | Log level (default `info,claude_orchestrator=debug`) |
+
+## License
+
+MIT — see [LICENSE](LICENSE).

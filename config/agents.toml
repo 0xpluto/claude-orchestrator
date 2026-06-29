@@ -1,0 +1,90 @@
+# ============================================================================
+# Agent team definition — the single source of truth for who exists.
+# ============================================================================
+#
+# Edit this file to define YOUR team, then start the orchestrator. Three
+# hierarchy classes:
+#
+#   capos    — own a domain and a kanban board; the heartbeat loop wakes them
+#              to plan work and dispatch soldiers. One board is auto-created
+#              per capo domain.
+#   soldiers — workers a capo dispatches to do a single task.
+#   agents   — standalone one-off helpers you spawn directly (no board).
+#
+# `prompt` / base prompt names refer to files in the prompts dir
+# (default: agents/prompts/<name>.md). Templates support {{variables}}.
+# A missing template only fails when that agent is spawned, not at startup.
+
+[global]
+# Template names prepended/appended to every agent prompt (empty = none).
+prepend = ""
+append = ""
+# Literal text appended to every prompt.
+suffix = ""
+
+[base_prompts]
+# Base template applied to every agent of this class, before its specific prompt.
+agent = ""
+capo = "capo-base"
+soldier = "soldier-base"
+
+# max_turns for soldiers, scaled by a task's optional `complexity` field.
+# `medium` is used when complexity is unset.
+[complexity_scaling]
+small = 25
+medium = 35
+large = 45
+
+# Auto-inject file contents into prompts. Paths are relative to --working-dir.
+[context_injection]
+always = []                       # injected for every agent
+# [context_injection.capo]
+# files = ["docs/architecture.md"]
+# [context_injection.soldier]
+# files = ["CONTRIBUTING.md"]
+# [context_injection.types]        # per-type, merged with class-level
+# coder = ["docs/style-guide.md"]
+
+# ----------------------------------------------------------------------------
+# Capos — one per domain. Each gets a board named after its key.
+# ----------------------------------------------------------------------------
+[capos.engineering]
+description = "Owns the codebase: features, bugs, refactors."
+max_turns = 30
+timeout_secs = 1800
+tools = ["Read", "Edit", "Bash", "Grep"]
+prompt = "capo-engineering"
+
+[capos.docs]
+description = "Owns documentation: guides, references, changelogs."
+max_turns = 25
+timeout_secs = 1200
+tools = ["Read", "Edit", "Grep"]
+prompt = "capo-docs"
+
+# ----------------------------------------------------------------------------
+# Soldiers — workers a capo dispatches. `prompt` optional (base only is fine).
+# ----------------------------------------------------------------------------
+[soldiers.coder]
+description = "Implements a single scoped coding task."
+max_turns = 35
+timeout_secs = 1800
+tools = ["Read", "Edit", "Bash", "Grep"]
+prompt = "coder"
+
+[soldiers.reviewer]
+description = "Reviews a diff for correctness and style."
+max_turns = 20
+timeout_secs = 900
+tools = ["Read", "Bash", "Grep"]
+prompt = "reviewer"
+
+# ----------------------------------------------------------------------------
+# Agents — standalone helpers spawned directly via POST /agent/spawn.
+# ----------------------------------------------------------------------------
+[agents.researcher]
+description = "Answers a research question from the codebase and web."
+max_turns = 15
+timeout_secs = 900
+tools = ["Read", "Grep", "WebSearch", "WebFetch"]
+prompt = "researcher"

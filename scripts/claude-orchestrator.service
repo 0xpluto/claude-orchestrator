@@ -1,0 +1,37 @@
+# Claude Orchestrator systemd unit (TEMPLATE)
+#
+# Edit User/Group and the paths below for your host, then:
+#   sudo cp scripts/claude-orchestrator.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now claude-orchestrator
+#
+#   YOUR_USER                    -> unix user that runs the daemon
+#   /opt/claude-orchestrator     -> where you checked out this repo (WorkingDirectory)
+#   /var/lib/claude-orchestrator -> writable runtime state (db + secret)
+
+[Unit]
+Description=Claude Orchestrator - Centralized AI Process Manager
+After=network.target
+
+[Service]
+Type=simple
+User=YOUR_USER
+Group=YOUR_USER
+WorkingDirectory=/opt/claude-orchestrator
+ExecStart=/usr/local/bin/orchestrator \
+    --port 7700 \
+    --database /var/lib/claude-orchestrator/metrics.db \
+    --working-dir /opt/claude-orchestrator \
+    --write-secret /var/lib/claude-orchestrator/secret
+Restart=always
+RestartSec=5
+Environment=RUST_LOG=info,claude_orchestrator=debug
+Environment=CLAUDE_BINARY_PATH=/usr/bin/claude-real
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/claude-orchestrator
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

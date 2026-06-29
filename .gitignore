@@ -1,0 +1,19 @@
+# Rust
+/target/
+
+# Runtime state (regenerated per-deployment — never commit)
+/state/
+*.db
+*.db-shm
+*.db-wal
+
+# Orchestrator secret (auth token, generated at runtime)
+secret
+**/orchestrator/secret
+
+# Local deploy notes
+LOCAL_MODS.md
+
+# Env / editor
+.env
+*.log
